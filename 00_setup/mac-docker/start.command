@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Double-click this file on a Mac. It starts SQL Server in Docker for the Data Warehouse project.
-# Inside SQL Server, this package sits at C:\sql\dwh_project\ (SQL Server on Linux reads C:\ as /), so the scripts run as in the videos.
+# Inside SQL Server, this package sits at C:\sql\dwh_project\ (SQL Server on Linux reads C:\ as /), matching the CSV paths in the SQL scripts.
 CONTAINER="sql-dwh-project"
 PKG="dwh_project"
 PASSWORD="SqlServer!2026"
@@ -28,7 +28,7 @@ sql() { docker exec "$TARGET" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -
 printf "Waiting for SQL Server "
 for i in {1..120}; do sql "SELECT 1" >/dev/null && break; printf "."; sleep 2; done; echo
 if ! sql "SELECT 1" >/dev/null; then
-  echo "SQL Server did not answer. Open Docker Desktop, click the container $TARGET and read its log. The usual reason: Rosetta is off (section Mac: Docker in the guide)."
+  echo "SQL Server did not answer. Open Docker Desktop, click the container $TARGET and read its log. On Apple silicon, check that Docker supports amd64 containers."
   pause; exit 1
 fi
 

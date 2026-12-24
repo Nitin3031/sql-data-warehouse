@@ -1,81 +1,19 @@
-# **Naming Conventions**
+# Reading the warehouse names
 
-This document outlines the naming conventions used for schemas, tables, views, columns, and other objects in the data warehouse.
+Follow the same order number through the [ETL example](ETL.png) and the field names become easier to distinguish.
 
-## **Table of Contents**
+| Object | Convention in the SQL | Example |
+| --- | --- | --- |
+| Source copy | Bronze schema, source prefix, file stem | `bronze.crm_sales_details` |
+| Standardized record | Same table name in Silver | `silver.crm_sales_details` |
+| Batch procedure | Load followed by layer | `silver.load_silver` |
+| Customer or product | Gold view with the dim prefix | `gold.dim_products` |
+| Sales line | Gold view with the fact prefix | `gold.fact_sales` |
 
-1. [General Principles](#general-principles)
-2. [Table Naming Conventions](#table-naming-conventions)
-   - [Bronze Rules](#bronze-rules)
-   - [Silver Rules](#silver-rules)
-   - [Gold Rules](#gold-rules)
-3. [Column Naming Conventions](#column-naming-conventions)
-   - [Surrogate Keys](#surrogate-keys)
-   - [Technical Columns](#technical-columns)
-4. [Stored Procedure](#stored-procedure-naming-conventions)
----
+## Three keys that look alike
 
-## **General Principles**
+- `sls_prd_key` is the SKU from the order line, such as `TI-M823`. It joins to `product_number`.
+- `product_id` identifies one CRM catalog record. A single SKU can have several records with different start dates.
+- `product_key` is the numeric key generated in the current Gold view. It connects sales to the product dimension within the same snapshot.
 
-- **Naming Conventions**: Use snake_case, with lowercase letters and underscores (`_`) to separate words.
-- **Language**: Use English for all names.
-- **Avoid Reserved Words**: Do not use SQL reserved words as object names.
-
-## **Table Naming Conventions**
-
-### **Bronze Rules**
-- All names must start with the source system name, and table names must match their original names without renaming.
-- **`<sourcesystem>_<entity>`**  
-  - `<sourcesystem>`: Name of the source system (e.g., `crm`, `erp`).  
-  - `<entity>`: Exact table name from the source system.  
-  - Example: `crm_customer_info` → Customer information from the CRM system.
-
-### **Silver Rules**
-- All names must start with the source system name, and table names must match their original names without renaming.
-- **`<sourcesystem>_<entity>`**  
-  - `<sourcesystem>`: Name of the source system (e.g., `crm`, `erp`).  
-  - `<entity>`: Exact table name from the source system.  
-  - Example: `crm_customer_info` → Customer information from the CRM system.
-
-### **Gold Rules**
-- All names must use meaningful, business-aligned names for tables, starting with the category prefix.
-- **`<category>_<entity>`**  
-  - `<category>`: Describes the role of the table, such as `dim` (dimension) or `fact` (fact table).  
-  - `<entity>`: Descriptive name of the table, aligned with the business domain (e.g., `customers`, `products`, `sales`).  
-  - Examples:
-    - `dim_customers` → Dimension table for customer data.  
-    - `fact_sales` → Fact table containing sales transactions.  
-
-#### **Glossary of Category Patterns**
-
-| Pattern     | Meaning                           | Example(s)                              |
-|-------------|-----------------------------------|-----------------------------------------|
-| `dim_`      | Dimension table                  | `dim_customer`, `dim_product`           |
-| `fact_`     | Fact table                       | `fact_sales`                            |
-| `report_`   | Report table                     | `report_customers`, `report_sales_monthly`   |
-
-## **Column Naming Conventions**
-
-### **Surrogate Keys**  
-- All primary keys in dimension tables must use the suffix `_key`.
-- **`<table_name>_key`**  
-  - `<table_name>`: Refers to the name of the table or entity the key belongs to.  
-  - `_key`: A suffix indicating that this column is a surrogate key.  
-  - Example: `customer_key` → Surrogate key in the `dim_customers` table.
-  
-### **Technical Columns**
-- All technical columns must start with the prefix `dwh_`, followed by a descriptive name indicating the column's purpose.
-- **`dwh_<column_name>`**  
-  - `dwh`: Prefix exclusively for system-generated metadata.  
-  - `<column_name>`: Descriptive name indicating the column's purpose.  
-  - Example: `dwh_create_date` → System-generated column used to store the date when the record was loaded into the warehouse.
- 
-## **Stored Procedure**
-
-- All stored procedures used for loading data must follow the naming pattern:
-- **`load_<layer>`**.
-  
-  - `<layer>`: Represents the layer being loaded, such as `bronze`, `silver`, or `gold`.
-  - Example: 
-    - `load_bronze` → Stored procedure for loading data into the Bronze layer.
-    - `load_silver` → Stored procedure for loading data into the Silver layer.
+Use `order_number` to count purchases and the combination of order number and product key to check line uniqueness in this extract. Do not reuse generated keys to compare two separately refreshed snapshots. See the [field guide](data_catalog.md).

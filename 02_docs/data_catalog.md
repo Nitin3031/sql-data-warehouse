@@ -1,61 +1,40 @@
-# Data Catalog for Gold Layer
+# Gold reporting fields
 
-## Overview
-The Gold Layer is the business-level data representation, structured to support analytical and reporting use cases. It consists of **dimension tables** and **fact tables** for specific business metrics.
+[Sales model](data_model.png) / [Key mapping](data_integration.png) / [Source lineage](data_flow.png)
 
----
+## gold.fact_sales
 
-### 1. **gold.dim_customers**
-- **Purpose:** Stores customer details enriched with demographic and geographic data.
-- **Columns:**
+One row is one sales line. A basket containing three different products contributes three rows. Use `COUNT(DISTINCT order_number)` for orders and `SUM(quantity)` for units.
 
-| Column Name      | Data Type     | Description                                                                                   |
-|------------------|---------------|-----------------------------------------------------------------------------------------------|
-| customer_key     | INT           | Surrogate key uniquely identifying each customer record in the dimension table.               |
-| customer_id      | INT           | Unique numerical identifier assigned to each customer.                                        |
-| customer_number  | NVARCHAR(50)  | Alphanumeric identifier representing the customer, used for tracking and referencing.         |
-| first_name       | NVARCHAR(50)  | The customer's first name, as recorded in the system.                                         |
-| last_name        | NVARCHAR(50)  | The customer's last name or family name.                                                     |
-| country          | NVARCHAR(50)  | The country of residence for the customer (e.g., 'Australia').                               |
-| marital_status   | NVARCHAR(50)  | The marital status of the customer (e.g., 'Married', 'Single').                              |
-| gender           | NVARCHAR(50)  | The gender of the customer (e.g., 'Male', 'Female', 'n/a').                                  |
-| birthdate        | DATE          | The date of birth of the customer, formatted as YYYY-MM-DD (e.g., 1971-10-06).               |
-| create_date      | DATE          | The date and time when the customer record was created in the system|
+| Fields | Meaning | Reporting choice |
+| --- | --- | --- |
+| `order_number` | Order identifier from the CRM | Can repeat across products. |
+| `customer_key`, `product_key` | Keys from the two Gold views | Check both for missing matches after each refresh. |
+| `order_date`, `shipping_date`, `due_date` | Dates parsed from the three source codes | Filter on the date appropriate to the question. 19 lines lack an order date. |
+| `sales_amount` | Cleaned line value | Sum directly. Multiplying by quantity again overstates revenue. |
+| `quantity`, `price` | Units sold and per-unit selling price | Use a decimal result when calculating a weighted price. |
 
----
+## gold.dim_customers
 
-### 2. **gold.dim_products**
-- **Purpose:** Provides information about the products and their attributes.
-- **Columns:**
+One current row per CRM customer ID. For each CRM number the view looks up a profile and a country in the two ERP sources.
 
-| Column Name         | Data Type     | Description                                                                                   |
-|---------------------|---------------|-----------------------------------------------------------------------------------------------|
-| product_key         | INT           | Surrogate key uniquely identifying each product record in the product dimension table.         |
-| product_id          | INT           | A unique identifier assigned to the product for internal tracking and referencing.            |
-| product_number      | NVARCHAR(50)  | A structured alphanumeric code representing the product, often used for categorization or inventory. |
-| product_name        | NVARCHAR(50)  | Descriptive name of the product, including key details such as type, color, and size.         |
-| category_id         | NVARCHAR(50)  | A unique identifier for the product's category, linking to its high-level classification.     |
-| category            | NVARCHAR(50)  | The broader classification of the product (e.g., Bikes, Components) to group related items.  |
-| subcategory         | NVARCHAR(50)  | A more detailed classification of the product within the category, such as product type.      |
-| maintenance         | NVARCHAR(50)  | Indicates whether the product requires maintenance (e.g., 'Yes', 'No').                       |
-| cost                | INT           | The cost or base price of the product, measured in monetary units.                            |
-| product_line        | NVARCHAR(50)  | The specific product line or series to which the product belongs (e.g., Road, Mountain).      |
-| start_date          | DATE          | The date when the product became available for sale or use, stored in|
+| Fields | Meaning |
+| --- | --- |
+| `customer_key` | Generated key used by the sales view within this snapshot. |
+| `customer_id`, `customer_number` | Numeric CRM ID for sales matching and customer code for ERP matching. |
+| `first_name`, `last_name` | Trimmed names. Use keys to group customers because names can repeat. |
+| `country`, `marital_status`, `gender` | Standardized labels. A known CRM gender takes precedence over ERP. |
+| `birthdate`, `create_date` | ERP birth date and CRM record creation date. A future birth date becomes null. |
 
----
+## gold.dim_products
 
-### 3. **gold.fact_sales**
-- **Purpose:** Stores transactional sales data for analytical purposes.
-- **Columns:**
+One open-ended version per SKU. The view looks up the category in ERP and retains the current product attributes.
 
-| Column Name     | Data Type     | Description                                                                                   |
-|-----------------|---------------|-----------------------------------------------------------------------------------------------|
-| order_number    | NVARCHAR(50)  | A unique alphanumeric identifier for each sales order (e.g., 'SO54496').                      |
-| product_key     | INT           | Surrogate key linking the order to the product dimension table.                               |
-| customer_key    | INT           | Surrogate key linking the order to the customer dimension table.                              |
-| order_date      | DATE          | The date when the order was placed.                                                           |
-| shipping_date   | DATE          | The date when the order was shipped to the customer.                                          |
-| due_date        | DATE          | The date when the order payment was due.                                                      |
-| sales_amount    | INT           | The total monetary value of the sale for the line item, in whole currency units (e.g., 25).   |
-| quantity        | INT           | The number of units of the product ordered for the line item (e.g., 1).                       |
-| price           | INT           | The price per unit of the product for the line item, in whole currency units (e.g., 25).      |
+| Fields | Meaning |
+| --- | --- |
+| `product_key`, `product_id`, `product_number` | Snapshot key, CRM version ID and sales SKU. See [key definitions](naming_conventions.md). |
+| `product_name`, `product_line` | Product description and expanded line label. |
+| `category_id`, `category`, `subcategory`, `maintenance` | Category lookup key and ERP classification fields. |
+| `cost`, `start_date` | Current cost and version start date. Missing costs become zero in Silver. Historical margin cannot be inferred from this field alone. |
+
+The three objects are SQL views. The [Gold checks](../04_tests/quality_checks_gold.sql) test their logical relationships after loading.

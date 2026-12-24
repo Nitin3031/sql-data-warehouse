@@ -1,46 +1,58 @@
-# Retail sales data warehouse
+# Retail sales warehouse in SQL Server
 
-**SQL Server, T-SQL, ETL and dimensional modeling**
+**Can six CRM and ERP files become a single sales model without losing an order or counting a sale twice?** The finished warehouse has 60,398 sales lines across 27,659 orders. Every line matches a customer and a product. The joins preserve all 29,356,250 in recorded sales after cleaning.
 
-How do you join six CRM and ERP extracts without losing a sale or counting it twice? This warehouse keeps one row per sales line and connects it to a single customer and product. The sample contains **60,398 lines across 27,659 distinct orders**.
+![Warehouse architecture from six CSV files through Bronze and Silver into three Gold views](02_docs/data_architecture.png)
 
-[Sales analysis](https://github.com/Nitin3031/sql-sales-analytics) &nbsp; / &nbsp; [Data catalog](02_docs/data_catalog.md) &nbsp; / &nbsp; [Quality checks](04_tests)
+[Setup guide](00_setup/SETUP%20GUIDE%20-%20read%20me%20first.pdf) &nbsp; / &nbsp; [Star schema](02_docs/data_model.png) &nbsp; / &nbsp; [Data dictionary](02_docs/data_catalog.md) &nbsp; / &nbsp; [Sales analysis](https://github.com/Nitin3031/sql-sales-analytics)
 
-## From raw files to a star schema
+## Trace an order through the pipeline
 
-![Source systems, Bronze and Silver tables, and Gold reporting views](02_docs/data_architecture.png)
+On order **SO58335**, the CRM recorded two tires at 35 each but stored 35 as the line total. The bike on the same order was correct. Keeping the raw row makes it possible to see precisely why the order total changes.
 
-| Layer | What happens | Where to look |
+![Before and after values for a bike and two tires. The corrected order total is 2,365.](02_docs/ETL.png)
+
+The [Silver procedure](03_scripts/silver/proc_load_silver.sql) checks whether quantity and unit price agree with the amount. Across the extract, 23 sales totals needed correction. This comparison reproduces the two lines above.
+
+```sql
+SELECT b.sls_ord_num AS order_number, b.sls_prd_key AS sku,
+       b.sls_quantity AS units, b.sls_price AS unit_price,
+       b.sls_sales AS raw_amount, s.sls_sales AS clean_amount
+FROM bronze.crm_sales_details AS b
+JOIN silver.crm_sales_details AS s
+  ON s.sls_ord_num = b.sls_ord_num
+ AND s.sls_prd_key = b.sls_prd_key
+WHERE b.sls_ord_num = 'SO58335'
+ORDER BY sku;
+```
+
+The order number and SKU together identify a line in this extract. For a source that repeats the same SKU within an order, use a line ID. For returns, check the transaction type before recalculating negative amounts.
+
+## Decisions behind the model
+
+| Issue | SQL rule | Result |
 | --- | --- | --- |
-| Bronze | Load three CRM and three ERP files into six tables. The procedure refreshes the tables, times each load and reports errors. | [Tables](03_scripts/bronze/ddl_bronze.sql), [load procedure](03_scripts/bronze/proc_load_bronze.sql) |
-| Silver | Clean customer IDs, reconcile product dates and prices, and standardize country and demographic codes. | [Tables](03_scripts/silver/ddl_silver.sql), [transformations](03_scripts/silver/proc_load_silver.sql) |
-| Gold | Join profiles and locations to customers, add categories to products and look up both keys on each sales line. | [Three reporting views](03_scripts/gold/ddl_gold.sql) |
+| Several rows describe one customer | Exclude null IDs and use `ROW_NUMBER()` to retain the latest record per ID. | 18,494 input rows become 18,484 customers. Four rows lacked an ID and six were older versions. |
+| Product dates overlap or run backward | Use `LEAD()` to derive the next start date and end the earlier version one day before it. | 397 versions resolve to 295 current products. Historical sales carry the current classification. |
+| A location or profile uses a different customer code | Normalize ERP identifiers before the left joins. Retain customers without a location. | 337 buyers remain in the unknown country group. |
+| An order date is unusable | Keep the line with a null date. | 19 lines worth 4,992 stay in all-time sales but drop out of calendar reports. |
 
-## What changed during cleaning?
-
-- **Customers.** The CRM file has 18,494 rows. Four lack an ID. `ROW_NUMBER()` keeps the latest record for each ID, setting aside six older versions and leaving 18,484 customers.
-- **Products.** The file has 397 product versions. `LEAD()` identifies the start of the next version. Selecting the open-ended version leaves 295 products. Older transactions retain their recorded prices and use the current product classification.
-- **Sales.** The load checks amounts against quantity and unit price. It keeps 19 lines with no usable order date so their value of 4,992 stays in the overall total. Date-based reports exclude these lines.
-
-![Sales fact linked to customer and product dimensions](02_docs/data_model.png)
+Follow the [six source paths](02_docs/data_flow.png), inspect the [key conversions](02_docs/data_integration.png) or read the [worked examples](02_docs/Project_Notes_Sketches.pdf).
 
 ## Run the warehouse
 
-Use a disposable SQL Server instance. **The initialization script drops and recreates `DataWarehouse` if it exists.** The load procedures replace the contents of their respective layers. The optional Docker setup has a public example password. Keep it isolated and change the credentials before exposing the service.
+**Use an isolated SQL Server instance.** The [initialization script](03_scripts/init_database.sql) drops and recreates `DataWarehouse` if it already exists. The load procedures replace the contents of their layers. For Docker, change the sample password and restrict the port to localhost before starting the container.
 
-1. Read the [setup guide](00_setup/SETUP%20GUIDE%20-%20read%20me%20first.pdf). For Windows, place [01_datasets](01_datasets) under `C:\sql\dwh_project\` or change the six paths in the Bronze procedure. SQL Server needs read access to those files.
-2. Run [init_database.sql](03_scripts/init_database.sql). Select `DataWarehouse` for all remaining scripts.
-3. Run the Bronze table script, then the Bronze procedure script. Execute `EXEC bronze.load_bronze;`.
-4. Run the Silver table script, then the Silver procedure script. Execute `EXEC silver.load_silver;`. Review the [Silver checks](04_tests/quality_checks_silver.sql).
-5. Create the Gold views and run the [Gold checks](04_tests/quality_checks_gold.sql). The duplicate-key and unmatched-sale queries should return no rows.
+1. Follow the [Windows or Mac setup guide](00_setup/SETUP%20GUIDE%20-%20read%20me%20first.pdf). On Windows the [Bronze loader](03_scripts/bronze/proc_load_bronze.sql) expects `C:\sql\dwh_project\01_datasets\`. Change its six paths if needed.
+2. Run the initialization script. Select `DataWarehouse` for every remaining file.
+3. Create the [Bronze tables](03_scripts/bronze/ddl_bronze.sql) and [load procedure](03_scripts/bronze/proc_load_bronze.sql), then run `EXEC bronze.load_bronze;`.
+4. Create the [Silver tables](03_scripts/silver/ddl_silver.sql) and [load procedure](03_scripts/silver/proc_load_silver.sql), then run `EXEC silver.load_silver;`. Inspect the [Silver checks](04_tests/quality_checks_silver.sql).
+5. Build the [Gold views](03_scripts/gold/ddl_gold.sql) and run the [Gold checks](04_tests/quality_checks_gold.sql). Each duplicate or missing-key check should return zero rows.
 
-## Check the result
-
-This query tests both joins against the original sales totals. Counting distinct orders avoids counting one purchase several times when it includes multiple products.
+## Check what the joins preserved
 
 ```sql
-SELECT COUNT(*) AS sales_lines,
-       COUNT(DISTINCT s.order_number) AS orders,
+SELECT COUNT(*) AS lines, COUNT(DISTINCT s.order_number) AS orders,
        SUM(s.sales_amount) AS revenue,
        SUM(CASE WHEN c.customer_key IS NULL OR p.product_key IS NULL
                 THEN 1 ELSE 0 END) AS unmatched_lines
@@ -49,14 +61,10 @@ LEFT JOIN gold.dim_customers AS c ON c.customer_key = s.customer_key
 LEFT JOIN gold.dim_products AS p ON p.product_key = s.product_key;
 ```
 
-| Sales lines | Orders | Revenue in source units | Unmatched lines |
+| Lines | Orders | Revenue in source units | Unmatched lines |
 | ---: | ---: | ---: | ---: |
 | 60,398 | 27,659 | 29,356,250 | 0 |
 
-The [requirements](02_docs/requirements.md), [data flow](02_docs/data_flow.png), [integration diagram](02_docs/data_integration.png) and [naming conventions](02_docs/naming_conventions.md) document how the sources connect.
-
-## Earlier portfolio version
-
-The [portfolio-v1 branch](https://github.com/Nitin3031/sql-data-warehouse/tree/portfolio-v1) preserves the Python and DuckDB version, its pricing audit and 13 validation checks.
+The [project brief](02_docs/requirements.md), [acceptance criteria](02_docs/Project_Requirements.pdf), [layer reference](02_docs/data_layers.pdf) and [naming guide](02_docs/naming_conventions.md) describe the scope. The [earlier Python and DuckDB version](https://github.com/Nitin3031/sql-data-warehouse/tree/portfolio-v1) remains available for comparison.
 
 [MIT license](LICENSE)
