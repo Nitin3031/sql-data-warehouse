@@ -1,69 +1,62 @@
-# Retail sales warehouse
+# Retail sales data warehouse
 
-Can six CRM and ERP exports be joined without losing orders or counting revenue twice?
+**SQL Server, T-SQL, ETL and dimensional modeling**
 
-The finished star schema preserves **60,398 sales lines across 27,659 orders**. Correcting 23 inconsistent or missing line totals increased the sales total by **748** in the dataset's currency units. Another 12 lines needed a unit price but already had a usable total.
+How do you join six CRM and ERP extracts without losing a sale or counting it twice? This warehouse keeps one row per sales line and connects it to a single customer and product. The sample contains **60,398 lines across 27,659 distinct orders**.
 
-```mermaid
-flowchart LR
-  C[CRM customers] --> D[Customer dimension]
-  E[ERP profiles and locations] --> D
-  P[CRM products] --> I[Product dimension]
-  K[ERP categories] --> I
-  S[CRM sales] --> F[Sales fact]
-  D -->|customer ID| F
-  I -->|SKU| F
-  F --> R[Sales detail and audit reports]
-```
+[Sales analysis](https://github.com/Nitin3031/sql-sales-analytics) &nbsp; / &nbsp; [Data catalog](02_docs/data_catalog.md) &nbsp; / &nbsp; [Quality checks](04_tests)
 
-## How the warehouse handles imperfect inputs
+## From raw files to a star schema
 
-| Issue | Decision | Check on the reference data |
-|---|---|---|
-| Duplicate customer IDs | Retain the latest dated row with `ROW_NUMBER()`. Keep superseded rows available for audit. | 18,494 rows yield 18,484 customers, 6 earlier versions and 4 missing IDs. |
-| Inconsistent account codes | Remove the ERP prefix or embedded hyphen before joining. Map country aliases to a standard label. | 337 customers have no usable country and remain in an Unknown group. |
-| Multiple product versions | Use the most recent catalog record for each SKU. Keep the transaction price separate from catalog attributes. | 397 versions resolve to 295 SKUs. |
-| Pricing errors | Prefer positive unit price times units. If the price is unusable, derive it from a positive reported total. Keep both reported fields. | 35 rows require a correction. |
-| Unusable order dates | Keep the original row and leave its date null. | 19 rows, worth 4,992, stay in the ledger. |
+![Source systems, Bronze and Silver tables, and Gold reporting views](02_docs/data_architecture.png)
 
-These rules assume a purchases-only extract. A returns feed would require a return indicator before changing negative values. The current catalog describes historical sales using today's classification. It cannot answer what a product was called on a past order date.
+| Layer | What happens | Where to look |
+| --- | --- | --- |
+| Bronze | Load three CRM and three ERP files into six tables. The procedure refreshes the tables, times each load and reports errors. | [Tables](03_scripts/bronze/ddl_bronze.sql), [load procedure](03_scripts/bronze/proc_load_bronze.sql) |
+| Silver | Clean customer IDs, reconcile product dates and prices, and standardize country and demographic codes. | [Tables](03_scripts/silver/ddl_silver.sql), [transformations](03_scripts/silver/proc_load_silver.sql) |
+| Gold | Join profiles and locations to customers, add categories to products and look up both keys on each sales line. | [Three reporting views](03_scripts/gold/ddl_gold.sql) |
 
-## Trace a correction
+## What changed during cleaning?
+
+- **Customers.** The CRM file has 18,494 rows. Four lack an ID. `ROW_NUMBER()` keeps the latest record for each ID, setting aside six older versions and leaving 18,484 customers.
+- **Products.** The file has 397 product versions. `LEAD()` identifies the start of the next version. Selecting the open-ended version leaves 295 products. Older transactions retain their recorded prices and use the current product classification.
+- **Sales.** The load checks amounts against quantity and unit price. It keeps 19 lines with no usable order date so their value of 4,992 stays in the overall total. Date-based reports exclude these lines.
+
+![Sales fact linked to customer and product dimensions](02_docs/data_model.png)
+
+## Run the warehouse
+
+Use a disposable SQL Server instance. **The initialization script drops and recreates `DataWarehouse` if it exists.** The load procedures replace the contents of their respective layers. The optional Docker setup has a public example password. Keep it isolated and change the credentials before exposing the service.
+
+1. Read the [setup guide](00_setup/SETUP%20GUIDE%20-%20read%20me%20first.pdf). For Windows, place [01_datasets](01_datasets) under `C:\sql\dwh_project\` or change the six paths in the Bronze procedure. SQL Server needs read access to those files.
+2. Run [init_database.sql](03_scripts/init_database.sql). Select `DataWarehouse` for all remaining scripts.
+3. Run the Bronze table script, then the Bronze procedure script. Execute `EXEC bronze.load_bronze;`.
+4. Run the Silver table script, then the Silver procedure script. Execute `EXEC silver.load_silver;`. Review the [Silver checks](04_tests/quality_checks_silver.sql).
+5. Create the Gold views and run the [Gold checks](04_tests/quality_checks_gold.sql). The duplicate-key and unmatched-sale queries should return no rows.
+
+## Check the result
+
+This query tests both joins against the original sales totals. Counting distinct orders avoids counting one purchase several times when it includes multiple products.
 
 ```sql
-SELECT order_number, sku, units, reported_price, unit_price,
-       reported_amount, revenue, price_action
-FROM retail_wh.fact_sales
-WHERE price_action <> 'Unchanged'
-ORDER BY order_number, sku;
+SELECT COUNT(*) AS sales_lines,
+       COUNT(DISTINCT s.order_number) AS orders,
+       SUM(s.sales_amount) AS revenue,
+       SUM(CASE WHEN c.customer_key IS NULL OR p.product_key IS NULL
+                THEN 1 ELSE 0 END) AS unmatched_lines
+FROM gold.fact_sales AS s
+LEFT JOIN gold.dim_customers AS c ON c.customer_key = s.customer_key
+LEFT JOIN gold.dim_products AS p ON p.product_key = s.product_key;
 ```
 
-The fact table has one row per order number and SKU in this snapshot. The checks reject duplicate pairs and confirm that the dimension joins preserve both line count and revenue. The reporting view excludes customer names and dates of birth.
+| Sales lines | Orders | Revenue in source units | Unmatched lines |
+| ---: | ---: | ---: | ---: |
+| 60,398 | 27,659 | 29,356,250 | 0 |
 
-## Run the analysis
+The [requirements](02_docs/requirements.md), [data flow](02_docs/data_flow.png), [integration diagram](02_docs/data_integration.png) and [naming conventions](02_docs/naming_conventions.md) document how the sources connect.
 
-From the repository directory, use Python 3.10 or newer in a virtual environment.
+## Earlier portfolio version
 
-```sh
-python -m pip install -r requirements.txt
-python run.py
-```
+The [portfolio-v1 branch](https://github.com/Nitin3031/sql-data-warehouse/tree/portfolio-v1) preserves the Python and DuckDB version, its pricing audit and 13 validation checks.
 
-The first run downloads the CSVs listed in [sources.json](sources.json) from pinned Git commits and verifies each SHA-256 checksum. The runner caches inputs locally, runs [model.sql](model.sql), executes [13 checks](checks.sql) and prints the [reports](reports.sql). A failed check rolls back the database changes. Later DuckDB runs can work offline. Open `.cache/portfolio.duckdb` to explore the `retail_wh` schema.
-
-### SQL Server option
-
-The source queries use T-SQL. The local DuckDB runner adapts the view declaration and date interval syntax. For SQL Server 2019 or newer, install `pyodbc` and Microsoft ODBC Driver 18, set `PORTFOLIO_ODBC` to a connection string for a scratch database and run `python run.py --sql-server`. Use an account with permission to create schemas, tables and views. This option refuses to overwrite an existing `retail_wh` schema. The reference results below were tested with DuckDB 1.5.6.
-
-## Revenue reconciliation
-
-| Price action | Lines | Raw amount | Corrected amount | Change |
-|---|---:|---:|---:|---:|
-| Unchanged | 60,363 | 29,352,489 | 29,352,489 | 0 |
-| Rebuilt total | 23 | 205 | 953 | +748 |
-| Derived price | 12 | 2,808 | 2,808 | 0 |
-| **Total** | **60,398** | **29,355,502** | **29,356,250** | **+748** |
-
-Missing raw amounts contribute zero to this comparison only. Inspect `retail_wh.customer_versions` for earlier records and `retail_wh.sales_detail` for analysis by country, category or product.
-
-The [sales analysis](https://github.com/Nitin3031/sql-sales-analytics) explores what changed in the order mix and how to handle undated lines in yearly reporting.
+[MIT license](LICENSE)
