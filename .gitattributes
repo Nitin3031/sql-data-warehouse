@@ -1,4 +1,6 @@
 * text=auto eol=lf
-*.png binary
 *.csv text eol=lf
-*.sql text eol=lf
+*.png binary
+*.pdf binary
+*.zip binary
+*.command text eol=lf

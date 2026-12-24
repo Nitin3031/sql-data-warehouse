@@ -1,6 +1,9 @@
-__pycache__/
-*.duckdb*
-.venv/
+.DS_Store
 .env
+*.bak
 *.log
-out/
+*.mdf
+*.ldf
+*.user
+*.suo
+.vs/

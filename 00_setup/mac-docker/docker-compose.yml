@@ -1,0 +1,16 @@
+name: roastline-warehouse
+services:
+  database:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    ports:
+      - "127.0.0.1:14338:1433"
+    environment:
+      ACCEPT_EULA: "${ACCEPT_EULA:?Review and accept the SQL Server license first}"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set a local password}"
+    volumes:
+      - ../../01_datasets:/input:ro
+      - sql_data:/var/opt/mssql
+volumes:
+  sql_data: {}
