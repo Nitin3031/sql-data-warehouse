@@ -60,6 +60,16 @@ Of the new lines, **134 belong to earlier orders**. Filtering solely by order da
 
 ## Verification
 
-On SQL Server Express, both deliveries produced 39,185 current lines and 20,595 orders. Net sales reached **₹34,263,551**, with **₹10,650,365** left after product costs and fees. Replaying both deliveries added no sales. A separate test assigned two buyers to the same order. The Silver transaction rolled back and recorded the failure without changing the totals.
+On SQL Server Express, both deliveries produced 39,185 current lines and 20,595 orders. Net sales reached **₹34,263,551**, with **₹10,650,365** left after product costs and fees. Replaying both deliveries added no sales.
+
+### What happens if an order has two buyers?
+
+After loading both sample deliveries, select `RoastlineWarehouse` in a new SSMS query window and run the [split-order rollback test](04_tests/test_split_order_rollback.sql). It stages two valid lines for order 900001 with the same date and channel but different buyers.
+
+I ran the test twice on SQL Server Express. Both times, Silver raised error `51003`, rolled back both lines and recorded the failure in `audit.loads`. The test confirmed that the Gold line count, order count, net sales and contribution stayed the same. It then removed its test rows, including the temporary audit entry.
 
 [Business requirements](02_docs/requirements.md) · [Data catalog](02_docs/data_catalog.md) · [Naming conventions](02_docs/naming_conventions.md) · [Source flow](02_docs/data_flow.png) · [Key mapping](02_docs/data_integration.png) · [Worked examples](02_docs/Project_Notes_Sketches.pdf)
+
+## Credits
+
+I learned the Bronze, Silver and Gold warehouse design from Baraa Khatib Salkini’s Udemy course and his [SQL Data Warehouse project](https://github.com/DataWithBaraa/sql-data-warehouse-project). I built the Roastline warehouse with AI assistance for the simulated data, SQL loaders, tests and documentation.
